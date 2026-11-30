@@ -1,0 +1,263 @@
+# Trino on k3s: coordinator(ma-tasonkr) + worker pod 5 (trino-worker-01~05).
+# 배경/근거/운영 함정은 retro_260727_trino_worker_scaleout.md,
+# retro_260804_trino_worker_skew_and_memory_bump.md 참조.
+#
+#   helm upgrade --install trino trino/trino \
+#     --namespace trino --create-namespace -f scripts/trino/values.yaml
+#   trino --server http://121.189.17.250 --catalog iceberg --schema tma
+
+image:
+  tag: "480"  # chart 1.42.2 / appVersion 480
+  pullPolicy: IfNotPresent
+
+server:
+  # workload=trino 노드 수와 반드시 일치시킬 것 (retro §2)
+  workers: 5
+  log:
+    trino:
+      level: INFO
+  config:
+    query:
+      # 단일 쿼리 클러스터 총량. workers x maxMemoryPerNode 이하로 유지 (retro §3)
+      # 워커 5대 기준 천장은 5 x 32GB = 160GB. 그보다 낮게 잡아야 전역 가드가 살아있다.
+      maxMemory: "150GB"
+
+# max-spill-per-node 는 각 노드 /data 실제 용량보다 작아야 함 (retro §4)
+additionalConfigProperties:
+  - spill-enabled=true
+  - spiller-spill-path=/data/trino/spill
+  - max-spill-per-node=200GB
+
+service:
+  # WARNING: 인증/TLS 없음. nodePort 30080 은 방화벽에서 제한할 것.
+  type: NodePort
+  port: 8080
+  nodePort: 30080
+
+catalogs:
+  iceberg: |-
+    connector.name=iceberg
+
+    iceberg.catalog.type=hive_metastore
+    hive.metastore.uri=thrift://kr-hadoop01:9083
+    hive.metastore.authentication.type=NONE
+    hive.metastore.username=airflow
+
+    fs.hadoop.enabled=true
+    iceberg.register-table-procedure.enabled=true
+
+    # 기본값 100. cafe24 orders silver 재적재가 100일 파티션을 살짝 넘김.
+    iceberg.max-partitions-per-writer=200
+
+    # RustFS(S3 호환), s3://datalake/*. 자격증명은 rustfs-secrets 에서 주입.
+    # 5노드 분산 진입점: trino/rustfs Service(ClusterIP, scripts/trino/rustfs-service.yaml). DNS 의존 피하려 IP 직접.
+    # 롤백: http://kr-hadoop01:19010
+    fs.native-s3.enabled=true
+    s3.endpoint=http://10.43.248.3:19010
+    s3.path-style-access=true
+    s3.region=us-east-1
+    s3.aws-access-key=${ENV:RUSTFS_S3_ACCESS_KEY}
+    s3.aws-secret-key=${ENV:RUSTFS_S3_SECRET_KEY}
+
+  iceberg_minio: |-
+    connector.name=iceberg
+
+    # Postgres JDBC 카탈로그 + MinIO(S3) 데이터.
+    iceberg.catalog.type=jdbc
+    iceberg.jdbc-catalog.driver-class=org.postgresql.Driver
+    iceberg.jdbc-catalog.connection-url=jdbc:postgresql://10.147.1.140:15432/iceberg_catalog
+    iceberg.jdbc-catalog.connection-user=iceberg
+    iceberg.jdbc-catalog.connection-password=${ENV:MINIO_JDBC_PASSWORD}
+    iceberg.jdbc-catalog.catalog-name=tkc
+    iceberg.jdbc-catalog.default-warehouse-dir=s3://tkc-bucket
+
+    fs.native-s3.enabled=true
+    s3.endpoint=https://minio.tason.com:9000
+    s3.region=us-east-1
+    s3.path-style-access=true
+    s3.aws-access-key=${ENV:MINIO_S3_ACCESS_KEY}
+    s3.aws-secret-key=${ENV:MINIO_S3_SECRET_KEY}
+
+  hive: |-
+    connector.name=hive
+
+    # 백필 read 전용 레거시 Hive 테이블 (예: hive.postman.auto100)
+    hive.metastore.uri=thrift://kr-hadoop01:9083
+    hive.metastore.authentication.type=NONE
+    hive.metastore.username=airflow
+
+    fs.hadoop.enabled=true
+    hive.non-managed-table-writes-enabled=false
+
+  tma_mariadb: |-
+    connector.name=mariadb
+    connection-url=jdbc:mariadb://${ENV:TMA_MARIADB_HOST}:${ENV:TMA_MARIADB_PORT}
+    connection-user=${ENV:TMA_MARIADB_USER}
+    connection-password=${ENV:TMA_MARIADB_PASSWORD}
+
+  clickhouse: |-
+    connector.name=clickhouse
+    connection-url=jdbc:clickhouse://${ENV:CLICKHOUSE_HOST}:${ENV:CLICKHOUSE_PORT}/?ssl=${ENV:CLICKHOUSE_SECURE}&use_client_time_zone=true
+    connection-user=${ENV:CLICKHOUSE_USER}
+    connection-password=${ENV:CLICKHOUSE_PASSWORD}
+    clickhouse.map-string-as-varchar=true
+
+env:
+  # 카탈로그 설정은 위 properties 가 유일한 소스. 아래는 참고용 힌트 + HDFS 신원.
+  - name: HIVE_METASTORE_URI
+    value: "thrift://kr-hadoop01:9083"
+  - name: HDFS_NAMENODE
+    value: "hdfs://hadoop-ms01:8020"
+  - name: HADOOP_USER_NAME
+    value: "airflow"
+
+  # secret 'rustfs-secrets' 를 trino 네임스페이스에 먼저 생성 (scripts/create_rustfs_secret.sh)
+  - name: RUSTFS_S3_ACCESS_KEY
+    valueFrom:
+      secretKeyRef:
+        name: rustfs-secrets
+        key: s3_access_key
+  - name: RUSTFS_S3_SECRET_KEY
+    valueFrom:
+      secretKeyRef:
+        name: rustfs-secrets
+        key: s3_secret_key
+  - name: MINIO_JDBC_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: rustfs-secrets
+        key: minio_jdbc_password
+  - name: MINIO_S3_ACCESS_KEY
+    valueFrom:
+      secretKeyRef:
+        name: rustfs-secrets
+        key: minio_s3_access_key
+  - name: MINIO_S3_SECRET_KEY
+    valueFrom:
+      secretKeyRef:
+        name: rustfs-secrets
+        key: minio_s3_secret_key
+
+  # MariaDB/ClickHouse 카탈로그 연결값. 루트 .env 에서 sync-secret.sh 로 동기화.
+  - name: TMA_MARIADB_USER
+    valueFrom:
+      secretKeyRef:
+        name: trino-database-secrets
+        key: TMA_MARIADB_USER
+  - name: TMA_MARIADB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: trino-database-secrets
+        key: TMA_MARIADB_PASSWORD
+  - name: TMA_MARIADB_HOST
+    valueFrom:
+      secretKeyRef:
+        name: trino-database-secrets
+        key: TMA_MARIADB_HOST
+  - name: TMA_MARIADB_PORT
+    valueFrom:
+      secretKeyRef:
+        name: trino-database-secrets
+        key: TMA_MARIADB_PORT
+  - name: CLICKHOUSE_USER
+    valueFrom:
+      secretKeyRef:
+        name: trino-database-secrets
+        key: CLICKHOUSE_USER
+  - name: CLICKHOUSE_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: trino-database-secrets
+        key: CLICKHOUSE_PASSWORD
+  - name: CLICKHOUSE_HOST
+    valueFrom:
+      secretKeyRef:
+        name: trino-database-secrets
+        key: CLICKHOUSE_HOST
+  - name: CLICKHOUSE_PORT
+    valueFrom:
+      secretKeyRef:
+        name: trino-database-secrets
+        key: CLICKHOUSE_PORT
+  - name: CLICKHOUSE_SECURE
+    valueFrom:
+      secretKeyRef:
+        name: trino-database-secrets
+        key: CLICKHOUSE_SECURE
+
+# 차트가 hostAliases 를 지원하지 않아 수동 패치. helm 3-way merge 로 upgrade 후에도
+# 보존되지만, upgrade 후 아래를 한 번 돌려 "no change" 인지 확인할 것 (retro §5)
+#   kubectl -n trino patch deploy trino-coordinator trino-worker --type merge -p \
+#     '{"spec":{"template":{"spec":{"hostAliases":[{"ip":"10.147.1.17","hostnames":["hadoop-ms01"]},{"ip":"10.147.1.125","hostnames":["kr-hadoop01"]}]}}}}'
+
+coordinator:
+  jvm:
+    maxHeapSize: "3G"  # 1G 는 대용량 결과 서빙 중 OOMKilled(137) 유발 (retro §6)
+  config:
+    nodeScheduler:
+      includeCoordinator: false
+    query:
+      maxMemoryPerNode: "512MB"
+    memory:
+      heapHeadroomPerNode: "256MB"
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "3Gi"
+    limits:
+      cpu: "1"
+      memory: "5Gi"
+  # spill-enabled 가 전역이라 코디네이터도 경로는 필요. 실제로 쓰지는 않음.
+  additionalVolumes:
+    - name: trino-spill
+      emptyDir: {}
+  additionalVolumeMounts:
+    - name: trino-spill
+      mountPath: /data/trino/spill
+
+worker:
+  jvm:
+    # 노드당 값. maxHeapSize >= maxMemoryPerNode + heapHeadroomPerNode (32+12=44G)
+    maxHeapSize: "48G"
+  config:
+    query:
+      maxMemoryPerNode: "32GB"
+    memory:
+      heapHeadroomPerNode: "12GB"
+  resources:
+    requests:
+      cpu: "4"
+      memory: "52Gi"
+    limits:
+      # 같은 노드의 YARN NM·호스트 상시 몫과 나눠 쓴다. heap 48G + off-heap 여유.
+      cpu: "30"
+      memory: "64Gi"
+  nodeSelector:
+    workload: trino
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: trino
+      effect: NoSchedule
+  # 노드당 정확히 1 워커. ScheduleAnyway 로 바꾸면 한 노드에 몰림 (retro §2)
+  # matchLabelKeys 를 빼면 rolling update 때 다시 몰린다 (retro_260804 §3)
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      matchLabelKeys:
+        - pod-template-hash
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: trino
+          app.kubernetes.io/component: worker
+  # 노드 추가 전 /data 용량 + /data/trino/spill 소유권 trino(1000) 755 확인.
+  # DirectoryOrCreate 는 root:root 로 만들어서 워커가 기동 실패한다 (retro §4)
+  additionalVolumes:
+    - name: trino-spill
+      hostPath:
+        path: /data/trino/spill
+        type: DirectoryOrCreate
+  additionalVolumeMounts:
+    - name: trino-spill
+      mountPath: /data/trino/spill

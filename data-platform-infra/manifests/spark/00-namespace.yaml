@@ -1,0 +1,5 @@
+# Spark on k8s 공용 플랫폼 namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spark

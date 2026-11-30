@@ -1,0 +1,9 @@
+# 외부 제출 호스트(cdp·dagster)용 SA 토큰. kubeconfig 는 make-kubeconfig.sh 로 만든다.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: spark-submit-token
+  namespace: spark
+  annotations:
+    kubernetes.io/service-account.name: spark
+type: kubernetes.io/service-account-token

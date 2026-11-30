@@ -1,0 +1,10 @@
+# Trino(0)보다 낮고 spark-batch(-10)보다 높다. 메모리 압박 시 executor 가 먼저 축출된다.
+# Never: 배포·재시작 때 실행 중 executor 를 밀어내지 않는다. 자리가 없으면 Pending 으로 기다린다.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: celeborn
+value: -5
+preemptionPolicy: Never
+globalDefault: false
+description: "Celeborn master/worker (RSS PoC)"

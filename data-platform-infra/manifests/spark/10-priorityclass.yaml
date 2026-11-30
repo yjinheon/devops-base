@@ -1,0 +1,19 @@
+# 기본(0)보다 낮아 Trino·airflow 를 밀어내지 않고, 메모리 압박 시 먼저 축출된다.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: spark-batch
+value: -10
+preemptionPolicy: Never
+globalDefault: false
+description: "Spark driver/executor batch"
+---
+# driver 전용. 값은 같고 quota(30-quota.yaml)를 executor 와 나누는 데만 쓴다.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: spark-driver
+value: -10
+preemptionPolicy: Never
+globalDefault: false
+description: "Spark driver (quota 분리용)"

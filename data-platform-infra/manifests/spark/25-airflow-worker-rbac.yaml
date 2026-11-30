@@ -1,0 +1,15 @@
+# data-orchestrator(ns airflow) 는 k3s 안이라 kubeconfig 대신 airflow-worker SA 토큰으로 제출한다.
+# 제출 = driver pod·configmap·service 생성, track_driver_via_k8s_api = pod get/watch, on_kill = pod delete. Role spark 재사용.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: airflow-worker
+  namespace: spark
+subjects:
+  - kind: ServiceAccount
+    name: airflow-worker
+    namespace: airflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: spark

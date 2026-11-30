@@ -1,0 +1,20 @@
+# Raft 과반(3 중 2)을 지킨다.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: celeborn-master
+  namespace: celeborn
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: celeborn, app.kubernetes.io/instance: celeborn, app.kubernetes.io/role: master}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: celeborn-worker
+  namespace: celeborn
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: celeborn, app.kubernetes.io/instance: celeborn, app.kubernetes.io/role: worker}

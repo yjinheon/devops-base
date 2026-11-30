@@ -1,0 +1,83 @@
+# k8s 전용 Spark History Server (3.5.9). CDH HS(2.4, 10.147.1.125:18088)와 같은 event log 디렉토리를 읽기만 한다.
+# - 파일이 group spark, 660 이라 CDH HS 와 같은 HDFS 사용자 spark 로 읽는다.
+# - 정리(7일)는 CDH HS cleaner 가 계속 한다. 두 서버가 같이 지우지 않게 여기 cleaner 는 끈다.
+#   CDH HS 를 내릴 때 여기서 cleaner 를 켠다.
+# - UI 에 인증이 없어 NodePort 를 두지 않는다(ma-tasonkr 는 공인 IP). kubectl port-forward 로 연다.
+# - worker-01: executor 대상이 아니고 노드 여유 메모리가 가장 크다(7일 최저 15.2GiB, 261130).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: spark-history
+  namespace: spark
+data:
+  spark-defaults.conf: |
+    spark.history.fs.logDirectory=hdfs://10.147.1.17:8020/user/spark/applicationHistory
+    spark.history.fs.cleaner.enabled=false
+    spark.history.fs.driverlog.cleaner.enabled=false
+    spark.history.fs.update.interval=30s
+    spark.history.retainedApplications=20
+    spark.history.store.path=/store
+    spark.history.store.maxDiskUsage=8g
+    spark.history.ui.port=18080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spark-history
+  namespace: spark
+  labels: {app: spark-history}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: spark-history}
+  template:
+    metadata:
+      labels: {app: spark-history}
+    spec:
+      hostAliases:
+        - ip: 10.147.1.17
+          hostnames: [hadoop-ms01]
+      nodeSelector:
+        kubernetes.io/hostname: trino-worker-01
+      tolerations:
+        - {key: dedicated, operator: Equal, value: trino, effect: NoSchedule}
+      containers:
+        - name: history
+          image: apache/spark:3.5.9-scala2.12-java17-python3-ubuntu
+          command: [/opt/spark/bin/spark-class, org.apache.spark.deploy.history.HistoryServer,
+                    --properties-file, /conf/spark-defaults.conf]
+          env:
+            - {name: HADOOP_USER_NAME, value: spark}
+            - {name: SPARK_DAEMON_MEMORY, value: 1536m}
+            - {name: SPARK_NO_DAEMONIZE, value: "true"}
+          ports:
+            - {name: http, containerPort: 18080}
+          resources:
+            requests: {memory: 2Gi, cpu: 200m}
+            limits: {memory: 2Gi}
+          readinessProbe:
+            httpGet: {path: /api/v1/version, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/v1/version, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          volumeMounts:
+            - {name: conf, mountPath: /conf}
+            - {name: store, mountPath: /store}
+      volumes:
+        - name: conf
+          configMap: {name: spark-history}
+        - name: store
+          emptyDir: {sizeLimit: 10Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark-history
+  namespace: spark
+spec:
+  selector: {app: spark-history}
+  ports:
+    - {name: http, port: 18080, targetPort: http}

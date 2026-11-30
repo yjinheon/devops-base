@@ -1,0 +1,107 @@
+# Celeborn 0.7.0 PoC. chart 는 apache/celeborn v0.7.0 태그의 charts/celeborn (0.1.0). deploy.sh 가 받는다.
+# 메모리 예산 16Gi = executor quota 128 → 112Gi 로 뗀 몫 (plan P4 결정 261130).
+#   worker 4 × 3Gi + master 3 × 1Gi = 15Gi. chart 기본(worker 14g, master 2g)보다 훨씬 작다. P8 에서 조정한다.
+image:
+  repository: apache/celeborn
+  # chart 가 tag 를 pod label 에 넣어 digest 를 붙일 수 없다. deploy.sh 가 실행 중 imageID 를 이 digest 와 대조한다.
+  # digest: sha256:c2897868ecb5a815e688dd59c01f1d7c2d5527fafc85189fe34b0c77306b0627 (docker.io index, 261130)
+  tag: "0.7.0"
+  pullPolicy: IfNotPresent
+
+celeborn:
+  celeborn.master.http.port: 9098
+  celeborn.master.heartbeat.worker.timeout: 120s
+  celeborn.master.heartbeat.application.timeout: 300s
+  celeborn.master.ha.enabled: true
+  celeborn.master.ha.ratis.raft.server.storage.dir: /mnt/celeborn_ratis
+  celeborn.shuffle.chunk.size: 8m
+  celeborn.worker.http.port: 9096
+  celeborn.worker.heartbeat.timeout: 120s
+  celeborn.worker.flusher.buffer.size: 256K
+  # 스레드 수는 기본(32·64)의 1/4. 작은 heap·컨테이너에서 thread stack 과 netty arena 를 줄인다.
+  celeborn.worker.push.io.threads: 8
+  celeborn.worker.fetch.io.threads: 8
+  celeborn.rpc.io.serverThreads: 16
+  celeborn.rpc.io.clientThreads: 16
+  celeborn.rpc.io.numConnectionsPerPeer: 2
+  celeborn.rpc.dispatcher.numThreads: 4
+  # /data 는 HDFS DataNode 와 같은 RAID0 SSD (노드당 여유 1.2–2.1TiB, 261130). 400Gi 까지만 쓰고,
+  # 디스크 여유가 200Gi 아래로 내려가면 새 셔플을 받지 않는다. HDFS 몫을 지키기 위해서다.
+  celeborn.worker.storage.dirs: /mnt/disk1:disktype=SSD:capacity=400Gi
+  celeborn.worker.storage.disk.reserve.size: 200G
+  celeborn.worker.monitor.disk.enabled: true
+  celeborn.client.push.stageEnd.timeout: 120s
+  celeborn.metrics.enabled: true
+  celeborn.metrics.prometheus.path: /metrics/prometheus
+
+# spark executor 와 같은 노드군. worker-01 은 Spark 와 같은 이유로 뺀다(pod-template.yaml).
+x-placement: &placement
+  nodeSelector:
+    workload: trino
+  tolerations:
+    - {key: dedicated, operator: Equal, value: trino, effect: NoSchedule}
+
+master:
+  replicas: 3
+  env:
+    - {name: CELEBORN_MASTER_MEMORY, value: 512m}
+    - {name: CELEBORN_NO_DAEMONIZE, value: "true"}
+    - {name: TZ, value: Asia/Seoul}
+  resources:
+    requests: {memory: 1Gi, cpu: 200m}
+    limits: {memory: 1Gi}
+  volumeMounts:
+    - {name: celeborn-ratis, mountPath: /mnt/celeborn_ratis}
+  volumes:
+    - name: celeborn-ratis
+      hostPath: {type: DirectoryOrCreate, path: /data/celeborn/ratis}
+  <<: *placement
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - {key: kubernetes.io/hostname, operator: NotIn, values: [trino-worker-01]}
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: {app.kubernetes.io/name: celeborn, app.kubernetes.io/role: master}
+          topologyKey: kubernetes.io/hostname
+  priorityClass:
+    create: false
+    name: celeborn
+
+worker:
+  replicas: 4
+  env:
+    - {name: CELEBORN_WORKER_MEMORY, value: 1g}
+    - {name: CELEBORN_WORKER_OFFHEAP_MEMORY, value: 1536m}
+    - {name: CELEBORN_NO_DAEMONIZE, value: "true"}
+    - {name: TZ, value: Asia/Seoul}
+  resources:
+    requests: {memory: 3Gi, cpu: 500m}
+    limits: {memory: 3Gi}
+  volumeMounts:
+    - {name: disk1, mountPath: /mnt/disk1}
+  volumes:
+    - name: disk1
+      hostPath: {type: DirectoryOrCreate, path: /data/celeborn/disk1}
+  <<: *placement
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - {key: kubernetes.io/hostname, operator: NotIn, values: [trino-worker-01]}
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: {app.kubernetes.io/name: celeborn, app.kubernetes.io/role: worker}
+          topologyKey: kubernetes.io/hostname
+  priorityClass:
+    create: false
+    name: celeborn
+
+# 기존 Prometheus 가 이 PodMonitor 를 고르는지는 P7 에서 본다.
+podMonitor:
+  enable: true

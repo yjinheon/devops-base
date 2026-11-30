@@ -1,0 +1,30 @@
+# driver·executor quota 를 PriorityClass 로 나눈다. 하나로 두면 executor 가 quota 를 채운 동안 다른 잡의 driver 생성이 거절돼 제출이 실패한다.
+# 합계(176Gi)는 NM 상한을 내린 만큼만 쓴다 — plan P2 참고. scopeSelector 는 수정 불가라 옛 `spark` quota 는 지우고 만든다.
+# executor 128 → 112Gi (261130): 16Gi 를 Celeborn PoC(ns celeborn) 몫으로 뗐다 — plan P4 결정. YARN 정리 후 128 로 되돌린다.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: spark-executor
+  namespace: spark
+spec:
+  hard:
+    requests.memory: 112Gi
+    limits.memory: 112Gi
+    pods: "20"
+  scopeSelector:
+    matchExpressions:
+      - {scopeName: PriorityClass, operator: In, values: [spark-batch]}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: spark-driver
+  namespace: spark
+spec:
+  hard:
+    requests.memory: 64Gi
+    limits.memory: 64Gi
+    pods: "8"
+  scopeSelector:
+    matchExpressions:
+      - {scopeName: PriorityClass, operator: In, values: [spark-driver]}

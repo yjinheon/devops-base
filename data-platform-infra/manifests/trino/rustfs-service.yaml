@@ -1,0 +1,35 @@
+# RustFS 5노드 S3 진입점 분산 — selector 없는 Service + 수동 EndpointSlice (k8s 밖 호스트).
+# 근거: 11_IN_PROGRESS/tas-humuson_id/retro_261020_register_phone_keys_page_transport_timeout.md §4-4,
+#       04_ARCHIVE/rustfs-ha/backlog_260731_rustfs_single_endpoint_spof.md "2단계".
+# 적용: kubectl apply -f scripts/trino/rustfs-service.yaml
+#       values.yaml iceberg 카탈로그 s3.endpoint=http://rustfs.trino.svc.cluster.local:19010 → helm upgrade
+# 롤백: s3.endpoint 를 kr-hadoop01 로 되돌리고 helm upgrade (Service 는 남겨도 무해)
+# 한계: kube-proxy(iptables) 는 TCP 연결 단위 랜덤 분산, 헬스체크 없음 → 노드 장애 시 그 몫 연결은 실패.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs
+  namespace: trino
+spec:
+  ports:
+    - name: s3
+      port: 19010
+      targetPort: 19010
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: rustfs-1
+  namespace: trino
+  labels:
+    kubernetes.io/service-name: rustfs
+addressType: IPv4
+ports:
+  - name: s3
+    port: 19010
+endpoints:
+  - addresses: ["10.147.1.125"]
+  - addresses: ["10.147.1.126"]
+  - addresses: ["10.147.1.127"]
+  - addresses: ["10.147.1.128"]
+  - addresses: ["10.147.1.129"]
