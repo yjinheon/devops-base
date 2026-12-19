@@ -13,7 +13,7 @@ git -c advice.detachedHead=false clone -q --depth 1 --branch "$CELEBORN_TAG" --f
 git -C "$SRC" sparse-checkout set charts/celeborn
 test "$(git -C "$SRC" rev-parse HEAD)" = "$CELEBORN_COMMIT" || { echo "chart commit 불일치" >&2; exit 1; }
 
-kubectl apply -f 00-namespace.yaml -f 10-priorityclass.yaml -f 20-pdb.yaml
+kubectl apply -f 00-namespace.yaml -f 10-priorityclass.yaml -f 20-pdb.yaml -f 30-podmonitor.yaml
 helm upgrade --install celeborn "$SRC/charts/celeborn" --namespace celeborn -f values.yaml "$@"
 kubectl -n celeborn rollout status statefulset/celeborn-master --timeout=5m
 kubectl -n celeborn rollout status statefulset/celeborn-worker --timeout=5m

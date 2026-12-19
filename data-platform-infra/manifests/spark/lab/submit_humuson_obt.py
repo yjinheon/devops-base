@@ -9,7 +9,7 @@
 - 사내망 Fortinet TLS 검사가 Java 클라이언트의 6443 연결을 "Fortinet Untrusted CA" 로 재서명한다(openssl·kubectl 은 원 인증서).
   로컬 spark-submit(fabric8)은 PKIX 실패. 그 CA 를 신뢰하는 건 MITM 허용이라 하지 않는다.
 - 그래서 kubectl(Go, 영향 없음)로 ConfigMap(잡 파일 + pod template) + Job 을 만들고, Job pod 이 in-cluster SA 로 제출한다.
-  conf 는 Airflow 와 같은 submit.YarnIcebergSparkSettings(runtime="k8s").build_spark_conf() 를 그대로 쓴다.
+  conf 는 Airflow 와 같은 submit.IcebergSparkSettings(runtime="k8s").build_spark_conf() 를 그대로 쓴다.
 
 전제·비밀
 - repo 루트 .env 의 CLICKHOUSE_HOST/PORT/USER/PASSWORD. user/password 는 Secret `spark-clickhouse` 로 apply(stdin) 하고
@@ -39,7 +39,7 @@ from orchestrator.common.spark.submit import (
     K8S_DRIVER_POD_TEMPLATE,
     K8S_EXECUTOR_POD_TEMPLATE,
     K8S_IMAGE,
-    YarnIcebergSparkSettings,
+    IcebergSparkSettings,
     shared_module_paths,
 )
 
@@ -75,16 +75,14 @@ def job_files() -> dict[str, Path]:
 
 
 def spark_conf(args: argparse.Namespace, run_name: str) -> dict[str, str]:
-    settings = YarnIcebergSparkSettings(
+    settings = IcebergSparkSettings(
         application_name=run_name,
         hdfs_default_fs="hdfs://10.147.1.17:8020",
-        resource_manager_host="10.147.1.17",
         hive_metastore_uri="thrift://kr-hadoop01:9083",
         iceberg_warehouse="s3://datalake",
         rustfs_endpoint="http://kr-hadoop01:19010",
         rustfs_access_key="from-secret",
         rustfs_secret_key="from-secret",
-        runtime="k8s",
         run_as_user=RUN_AS,
         extra_jars=CH_JAR,
         executor_cores=args.executor_cores,

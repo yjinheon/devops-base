@@ -1,0 +1,66 @@
+# ma-monitoring: monitoring 네임스페이스 전용 계정 (다른 네임스페이스 접근 불가)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ma-monitoring
+  namespace: monitoring
+---
+# 1.24+ 는 SA 토큰이 자동 생성되지 않음 -> 장기 토큰 Secret 선언
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ma-monitoring-token
+  namespace: monitoring
+  annotations:
+    kubernetes.io/service-account.name: ma-monitoring
+type: kubernetes.io/service-account-token
+---
+# 내장 ClusterRole을 RoleBinding으로 걸면 해당 네임스페이스로 권한이 한정됨
+# admin: edit(리소스 CRUD + exec + secret 읽기) + Role/RoleBinding 관리 (helm 차트의 namespaced rbac용)
+# roleRef는 immutable -> edit에서 바꿀 때는 RoleBinding 삭제 후 재생성
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ma-monitoring
+  namespace: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: admin
+subjects:
+- kind: ServiceAccount
+  name: ma-monitoring
+  namespace: monitoring
+---
+# cdh-prometheus 릴리스가 소유한 cluster-scope RBAC 리소스 GET만 허용 (grafana/loki는 rbac.namespaced로 전환)
+# ponytail: get만 허용. helm4 server-side apply는 매번 patch하므로 cdh-prometheus 업그레이드는 cluster admin이 실행
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ma-monitoring-helm-rbac-read
+rules:
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["clusterroles"]
+  verbs: ["get"]
+  resourceNames:
+  - cdh-prometheus-kube-promet-operator
+  - cdh-prometheus-kube-promet-prometheus
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["clusterrolebindings"]
+  verbs: ["get"]
+  resourceNames:
+  - cdh-prometheus-kube-promet-operator
+  - cdh-prometheus-kube-promet-prometheus
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ma-monitoring-helm-rbac-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ma-monitoring-helm-rbac-read
+subjects:
+- kind: ServiceAccount
+  name: ma-monitoring
+  namespace: monitoring

@@ -1,4 +1,6 @@
-"""Iceberg 버전 전환 스모크: iceberg.tmp 임시 테이블에 쓰기·읽기 전 경로. 사용: smoke_iceberg_write.py <out> <mode> <table>
+"""Iceberg 버전 전환 스모크: iceberg.tmp 임시 테이블에 쓰기·읽기 전 경로. 사용: smoke_iceberg_write.py <out> <mode> <table> [drop]
+
+4번째 인자 drop 이면 write 끝에 DROP TABLE PURGE (RSS P6 두 arm 비교용, 결과는 [ice] 로그로 비교).
 
 mode=write  : 생성·append·overwritePartitions·MERGE·DELETE·스트리밍 append·증분 읽기·vectorized on/off 비교
 mode=compat : 다른 Iceberg 버전에서 읽기 + append 10행
@@ -19,7 +21,7 @@ print(f"[ice] mode={mode} spark={spark.version} iceberg={iceberg_version} table=
 def stats(vectorized: bool) -> tuple:
     spark.conf.set("spark.sql.iceberg.vectorization.enabled", str(vectorized).lower())
     df = spark.table(table)
-    row = df.agg(F.count("*"), F.sum("id"), F.sum((F.col("v") * 10).cast("bigint")), F.countDistinct("k"), F.sum(F.length("k"))).first()
+    row = df.agg(F.count("*"), F.sum("id"), F.sum((F.col("v") * 10).cast("bigint")), F.countDistinct("k"), F.sum(F.length("k")), F.sum(F.xxhash64("id", "k", "v", "d").cast("decimal(38,0)"))).first()
     return tuple(row)
 
 
@@ -79,6 +81,9 @@ if mode == "write":
     assert on == off, (on, off)
     expected = 3_000_000 - 3_000_000 // 100 + 1 + 50_000
     assert on[0] == expected, (on[0], expected)
+    if len(sys.argv) > 4 and sys.argv[4] == "drop":
+        spark.sql(f"DROP TABLE {table} PURGE")
+        print("[ice] dropped")
 
 elif mode == "compat":
     before = stats(True)

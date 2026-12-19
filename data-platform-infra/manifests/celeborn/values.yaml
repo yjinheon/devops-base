@@ -102,6 +102,6 @@ worker:
     create: false
     name: celeborn
 
-# 기존 Prometheus 가 이 PodMonitor 를 고르는지는 P7 에서 본다.
+# chart PodMonitor 는 release 라벨을 못 붙여 cdh-prometheus 가 안 고른다 → 30-podmonitor.yaml 로 대신한다(P9).
 podMonitor:
-  enable: true
+  enable: false

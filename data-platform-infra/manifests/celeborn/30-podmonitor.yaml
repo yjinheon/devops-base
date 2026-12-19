@@ -1,0 +1,46 @@
+# Celeborn 지표를 cdh-prometheus 가 긁게 한다 (P9).
+# chart 의 PodMonitor 는 라벨을 바꿀 수 없어 Prometheus 의 podMonitorSelector(release=cdh-prometheus)에 안 걸린다
+# → values.yaml 에서 끄고 여기서 직접 둔다. chart 기본 5s 는 pod 당 800~1700 줄이라 과하다 → 30s.
+# worker HTTP 는 pod IP 에만 bind 한다(localhost·port-forward 불가). 수동 조회는 pod 안에서 wget http://<podIP>:9096/metrics/prometheus.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: celeborn
+  namespace: celeborn
+  labels:
+    release: cdh-prometheus
+spec:
+  namespaceSelector:
+    matchNames: [celeborn]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: celeborn
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics/prometheus
+      interval: 30s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_role]
+          targetLabel: celeborn_role
+---
+# cdh-prometheus 는 egress NetworkPolicy 로 monitoring ns 밖을 막는다(connection refused 로 보인다).
+# agentops-scrape 와 같은 방식으로 celeborn 지표 포트만 연다. 여러 정책의 egress 는 합집합이다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: celeborn-scrape
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+      operator.prometheus.io/name: cdh-prometheus-kube-promet-prometheus
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: celeborn
+      ports:
+        - {port: 9096, protocol: TCP}
+        - {port: 9098, protocol: TCP}

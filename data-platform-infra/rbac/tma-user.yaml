@@ -1,0 +1,31 @@
+# tma-user: 전체 네임스페이스 접근 및 제어 계정 (cluster-admin)
+# k8s 리소스 이름에는 '_' 불가 -> tma_user 대신 tma-user
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tma-user
+  namespace: kube-system
+---
+# 1.24+ 는 SA 토큰이 자동 생성되지 않음 -> 장기 토큰 Secret 선언
+apiVersion: v1
+kind: Secret
+metadata:
+  name: tma-user-token
+  namespace: kube-system
+  annotations:
+    kubernetes.io/service-account.name: tma-user
+type: kubernetes.io/service-account-token
+---
+# ClusterRoleBinding이라 모든 네임스페이스 + 클러스터 리소스(노드, ns, CRD 등)까지 전권
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tma-user
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: tma-user
+  namespace: kube-system
